@@ -1,0 +1,515 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and RBAC role record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "agency": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "assignedProvince": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional province scope for non-admin officers. Empty or 'all' allows nationwide access."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "officer", "pending"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pending", "suspended"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "agency", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Authoritative admin role registry document.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "grantedBy", "createdAt"]
+    },
+    "CustomFieldDefinition": {
+      "title": "CustomFieldDefinition",
+      "description": "Admin-configurable custom form field definition attached to the June 27, 2022 standard form.",
+      "type": "object",
+      "properties": {
+        "fieldKey": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_]+$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "section": {
+          "type": "string",
+          "enum": ["incident", "victim", "vehicle", "risk_road", "injury"]
+        },
+        "fieldType": {
+          "type": "string",
+          "enum": ["text", "number", "select", "boolean", "date"]
+        },
+        "options": {
+          "type": "array",
+          "description": "Selectable options up to 20 items for select fields."
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fieldKey", "label", "section", "fieldType", "options", "required", "enabled", "order", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AccidentIncident": {
+      "title": "AccidentIncident",
+      "description": "Road traffic accident injury/fatality record (27 June 2022 standard, de-identified epidemiological & spatial data).",
+      "type": "object",
+      "properties": {
+        "caseCode": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "incidentDate": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "incidentTime": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "province": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "subdistrict": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "locationDetail": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "roadType": {
+          "type": "string",
+          "enum": ["highway", "rural_road", "urban_road", "local_soi", "other"]
+        },
+        "roadGeometry": {
+          "type": "string",
+          "enum": ["straight", "curve", "intersection", "u_turn", "bridge", "slope", "other"]
+        },
+        "surfaceCondition": {
+          "type": "string",
+          "enum": ["dry", "wet", "damaged", "other"]
+        },
+        "lightingCondition": {
+          "type": "string",
+          "enum": ["daylight", "lit_night", "dark_night", "dusk_dawn"]
+        },
+        "victimRole": {
+          "type": "string",
+          "enum": ["driver", "passenger", "pedestrian", "other"]
+        },
+        "victimGender": {
+          "type": "string",
+          "enum": ["male", "female", "other", "unknown"]
+        },
+        "victimAge": {
+          "type": "number"
+        },
+        "victimNationality": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "vehicleType": {
+          "type": "string",
+          "enum": ["motorcycle", "sedan", "pickup", "van_bus", "truck", "bicycle", "pedestrian_none", "other"]
+        },
+        "counterpartyVehicle": {
+          "type": "string",
+          "enum": ["none_self", "motorcycle", "sedan", "pickup", "truck", "bus", "pedestrian", "fixed_object", "other"]
+        },
+        "collisionType": {
+          "type": "string",
+          "enum": ["overturn", "rear_end", "head_on", "side_impact", "hit_object", "hit_pedestrian", "other"]
+        },
+        "helmetUsed": {
+          "type": "string",
+          "enum": ["yes", "no", "na", "unknown"]
+        },
+        "seatbeltUsed": {
+          "type": "string",
+          "enum": ["yes", "no", "na", "unknown"]
+        },
+        "alcoholSuspected": {
+          "type": "string",
+          "enum": ["none", "suspected", "tested_over_limit", "tested_under_limit", "unknown"]
+        },
+        "speedingSuspected": {
+          "type": "boolean"
+        },
+        "ems1669Dispatched": {
+          "type": "boolean"
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["minor", "moderate", "severe", "fatal_scene", "fatal_transit", "fatal_hospital", "fatal_30d"]
+        },
+        "hospitalOutcome": {
+          "type": "string",
+          "enum": ["outpatient", "admit", "refer", "deceased", "unknown"]
+        },
+        "crashGroupId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "emsRefCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "policeCaseNo": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "hospitalHn": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "followUpStage": {
+          "type": "string",
+          "enum": ["none", "day7_checked", "day30_completed"]
+        },
+        "followUpNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "customValues": {
+          "type": "object"
+        },
+        "reportedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterAgency": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "caseCode",
+        "incidentDate",
+        "incidentTime",
+        "province",
+        "district",
+        "subdistrict",
+        "locationDetail",
+        "lat",
+        "lng",
+        "roadType",
+        "roadGeometry",
+        "surfaceCondition",
+        "lightingCondition",
+        "victimRole",
+        "victimGender",
+        "victimAge",
+        "victimNationality",
+        "vehicleType",
+        "counterpartyVehicle",
+        "collisionType",
+        "helmetUsed",
+        "seatbeltUsed",
+        "alcoholSuspected",
+        "speedingSuspected",
+        "ems1669Dispatched",
+        "severity",
+        "hospitalOutcome",
+        "customValues",
+        "reportedBy",
+        "reporterAgency",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VictimPII": {
+      "title": "VictimPII",
+      "description": "Isolated Personally Identifiable Information (PDPA protected) linked to an accident incident.",
+      "type": "object",
+      "properties": {
+        "fullName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "nationalIdRef": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "homeAddress": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "medicalNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "reportedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fullName", "nationalIdRef", "phoneNumber", "homeAddress", "medicalNote", "reportedBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and data modification audit trail.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["create_incident", "update_incident", "delete_incident", "update_user_role", "manage_field", "export_csv", "manage_hotspot_action", "upload_scene_photo"]
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["action", "targetId", "summary", "actorUid", "actorName", "createdAt"]
+    },
+    "ScenePhoto": {
+      "title": "ScenePhoto",
+      "description": "Compressed JPEG scene evidence photo with PDPA face/plate blurring applied client-side.",
+      "type": "object",
+      "properties": {
+        "caption": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "maxLength": 260000
+        },
+        "blurCount": {
+          "type": "number"
+        },
+        "reportedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["caption", "imageDataUrl", "blurCount", "reportedBy", "createdAt"]
+    },
+    "HotspotAction": {
+      "title": "HotspotAction",
+      "description": "Road safety remediation task tracking board item for high-risk black spots.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "areaLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "province": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "locationDetail": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_progress", "done"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["critical", "high", "normal"]
+        },
+        "responsibleUnit": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "behaviorDriver": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "targetDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "completedDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "progressNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "areaLabel", "province", "locationDetail", "status", "priority", "responsibleUnit", "behaviorDriver", "targetDate", "progressNote", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles and RBAC role assignments."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Authoritative admin UID lookup registry."
+    },
+    "/form_fields/{fieldId}": {
+      "schema": { "$ref": "#/entities/CustomFieldDefinition" },
+      "description": "Dynamic custom form fields configured by admins."
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/AccidentIncident" },
+      "description": "De-identified road traffic accident injury and fatality records."
+    },
+    "/incidents/{incidentId}/pii/{piiId}": {
+      "schema": { "$ref": "#/entities/VictimPII" },
+      "description": "PDPA-isolated victim PII subcollection accessible only to owner officer or admin."
+    },
+    "/incidents/{incidentId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/ScenePhoto" },
+      "description": "PDPA-blurred scene evidence photos scoped to parent incident province."
+    },
+    "/hotspot_actions/{actionId}": {
+      "schema": { "$ref": "#/entities/HotspotAction" },
+      "description": "Black-spot remediation tracking tasks (Kanban board)."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable security audit trail."
+    }
+  }
+}

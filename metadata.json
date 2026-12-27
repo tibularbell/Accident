@@ -1,0 +1,6 @@
+{
+  "name": "RTI Surveillance 2565 - ระบบข้อมูลอุบัติเหตุทางถนน",
+  "description": "ระบบเก็บข้อมูลการบาดเจ็บหรือเสียชีวิตจากอุบัติเหตุทางถนน (ปรับปรุง 27 มิถุนายน 2565) บนระบบคลาวด์ พร้อมแผนที่จุดเสี่ยงและแดชบอร์ดเรียลไทม์",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

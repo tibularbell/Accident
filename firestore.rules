@@ -1,0 +1,479 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Security Helpers
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() <= 16 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidTimeStr(val) {
+      return val is string && val.size() <= 10 && val.matches('^[0-9]{2}:[0-9]{2}$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'tibularbell@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveOfficer() {
+      return isVerifiedUser() && (
+        isAdmin() || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['officer', 'admin']
+        )
+      );
+    }
+
+    function hasProvinceAccess(province) {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
+          !('assignedProvince' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedProvince == '' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedProvince == 'all' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedProvince == province
+        )
+      );
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'agency', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'agency', 'assignedProvince', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.agency is string && data.agency.size() >= 1 && data.agency.size() <= 160 &&
+        (!('assignedProvince' in data) || (data.assignedProvince is string && data.assignedProvince.size() <= 80)) &&
+        data.role in ['admin', 'officer', 'pending'] &&
+        data.status in ['active', 'pending', 'suspended'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminEntry(data) {
+      return data.keys().hasAll(['email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'grantedBy', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFormField(data) {
+      return data.keys().hasAll(['fieldKey', 'label', 'section', 'fieldType', 'options', 'required', 'enabled', 'order', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['fieldKey', 'label', 'section', 'fieldType', 'options', 'required', 'enabled', 'order', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.fieldKey is string && data.fieldKey.size() >= 1 && data.fieldKey.size() <= 64 && data.fieldKey.matches('^[a-zA-Z0-9_]+$') &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.section in ['incident', 'victim', 'vehicle', 'risk_road', 'injury'] &&
+        data.fieldType in ['text', 'number', 'select', 'boolean', 'date'] &&
+        data.options is list && data.options.size() <= 20 &&
+        (data.options.size() == 0 || (data.options[0] is string && data.options[0].size() <= 80)) &&
+        data.required is bool &&
+        data.enabled is bool &&
+        data.order is number && data.order >= 0 && data.order <= 999 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll([
+          'caseCode', 'incidentDate', 'incidentTime', 'province', 'district', 'subdistrict',
+          'locationDetail', 'lat', 'lng', 'roadType', 'roadGeometry', 'surfaceCondition',
+          'lightingCondition', 'victimRole', 'victimGender', 'victimAge', 'victimNationality',
+          'vehicleType', 'counterpartyVehicle', 'collisionType', 'helmetUsed', 'seatbeltUsed',
+          'alcoholSuspected', 'speedingSuspected', 'ems1669Dispatched', 'severity',
+          'hospitalOutcome', 'customValues', 'reportedBy', 'reporterAgency', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'caseCode', 'incidentDate', 'incidentTime', 'province', 'district', 'subdistrict',
+          'locationDetail', 'lat', 'lng', 'roadType', 'roadGeometry', 'surfaceCondition',
+          'lightingCondition', 'victimRole', 'victimGender', 'victimAge', 'victimNationality',
+          'vehicleType', 'counterpartyVehicle', 'collisionType', 'helmetUsed', 'seatbeltUsed',
+          'alcoholSuspected', 'speedingSuspected', 'ems1669Dispatched', 'severity',
+          'hospitalOutcome', 'crashGroupId', 'emsRefCode', 'policeCaseNo', 'hospitalHn',
+          'followUpStage', 'followUpNote',
+          'customValues', 'reportedBy', 'reporterAgency', 'createdAt', 'updatedAt'
+        ]) &&
+        data.caseCode is string && data.caseCode.size() >= 3 && data.caseCode.size() <= 40 && data.caseCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidDateStr(data.incidentDate) &&
+        isValidTimeStr(data.incidentTime) &&
+        data.province is string && data.province.size() >= 1 && data.province.size() <= 80 &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
+        data.subdistrict is string && data.subdistrict.size() <= 80 &&
+        data.locationDetail is string && data.locationDetail.size() >= 1 && data.locationDetail.size() <= 300 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.roadType in ['highway', 'rural_road', 'urban_road', 'local_soi', 'other'] &&
+        data.roadGeometry in ['straight', 'curve', 'intersection', 'u_turn', 'bridge', 'slope', 'other'] &&
+        data.surfaceCondition in ['dry', 'wet', 'damaged', 'other'] &&
+        data.lightingCondition in ['daylight', 'lit_night', 'dark_night', 'dusk_dawn'] &&
+        data.victimRole in ['driver', 'passenger', 'pedestrian', 'other'] &&
+        data.victimGender in ['male', 'female', 'other', 'unknown'] &&
+        data.victimAge is number && data.victimAge >= 0 && data.victimAge <= 125 &&
+        data.victimNationality is string && data.victimNationality.size() >= 1 && data.victimNationality.size() <= 60 &&
+        data.vehicleType in ['motorcycle', 'sedan', 'pickup', 'van_bus', 'truck', 'bicycle', 'pedestrian_none', 'other'] &&
+        data.counterpartyVehicle in ['none_self', 'motorcycle', 'sedan', 'pickup', 'truck', 'bus', 'pedestrian', 'fixed_object', 'other'] &&
+        data.collisionType in ['overturn', 'rear_end', 'head_on', 'side_impact', 'hit_object', 'hit_pedestrian', 'other'] &&
+        data.helmetUsed in ['yes', 'no', 'na', 'unknown'] &&
+        data.seatbeltUsed in ['yes', 'no', 'na', 'unknown'] &&
+        data.alcoholSuspected in ['none', 'suspected', 'tested_over_limit', 'tested_under_limit', 'unknown'] &&
+        data.speedingSuspected is bool &&
+        data.ems1669Dispatched is bool &&
+        data.severity in ['minor', 'moderate', 'severe', 'fatal_scene', 'fatal_transit', 'fatal_hospital', 'fatal_30d'] &&
+        data.hospitalOutcome in ['outpatient', 'admit', 'refer', 'deceased', 'unknown'] &&
+        (!('crashGroupId' in data) || (data.crashGroupId is string && data.crashGroupId.size() <= 64 && data.crashGroupId.matches('^[a-zA-Z0-9_\\-]*$'))) &&
+        (!('emsRefCode' in data) || (data.emsRefCode is string && data.emsRefCode.size() <= 40)) &&
+        (!('policeCaseNo' in data) || (data.policeCaseNo is string && data.policeCaseNo.size() <= 40)) &&
+        (!('hospitalHn' in data) || (data.hospitalHn is string && data.hospitalHn.size() <= 40)) &&
+        (!('followUpStage' in data) || data.followUpStage in ['none', 'day7_checked', 'day30_completed']) &&
+        (!('followUpNote' in data) || (data.followUpNote is string && data.followUpNote.size() <= 300)) &&
+        data.customValues is map && data.customValues.size() <= 30 &&
+        isValidId(data.reportedBy) &&
+        data.reporterAgency is string && data.reporterAgency.size() >= 1 && data.reporterAgency.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVictimPII(data) {
+      return data.keys().hasAll(['fullName', 'nationalIdRef', 'phoneNumber', 'homeAddress', 'medicalNote', 'reportedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['fullName', 'nationalIdRef', 'phoneNumber', 'homeAddress', 'medicalNote', 'reportedBy', 'createdAt', 'updatedAt']) &&
+        data.fullName is string && data.fullName.size() <= 160 &&
+        data.nationalIdRef is string && data.nationalIdRef.size() <= 40 &&
+        data.phoneNumber is string && data.phoneNumber.size() <= 32 &&
+        data.homeAddress is string && data.homeAddress.size() <= 300 &&
+        data.medicalNote is string && data.medicalNote.size() <= 600 &&
+        isValidId(data.reportedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['action', 'targetId', 'summary', 'actorUid', 'actorName', 'createdAt']) &&
+        data.keys().hasOnly(['action', 'targetId', 'summary', 'actorUid', 'actorName', 'createdAt']) &&
+        data.action in ['create_incident', 'update_incident', 'delete_incident', 'update_user_role', 'manage_field', 'export_csv', 'manage_hotspot_action', 'upload_scene_photo'] &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidScenePhoto(data) {
+      return data.keys().hasAll(['caption', 'imageDataUrl', 'blurCount', 'reportedBy', 'createdAt']) &&
+        data.keys().hasOnly(['caption', 'imageDataUrl', 'blurCount', 'reportedBy', 'createdAt']) &&
+        data.caption is string && data.caption.size() <= 160 &&
+        data.imageDataUrl is string && data.imageDataUrl.size() >= 30 && data.imageDataUrl.size() <= 260000 &&
+        data.imageDataUrl[0:23] == 'data:image/jpeg;base64,' &&
+        data.blurCount is number && data.blurCount >= 0 && data.blurCount <= 50 &&
+        isValidId(data.reportedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidHotspotAction(data) {
+      return data.keys().hasAll(['title', 'areaLabel', 'province', 'locationDetail', 'status', 'priority', 'responsibleUnit', 'behaviorDriver', 'targetDate', 'progressNote', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'areaLabel', 'province', 'locationDetail', 'status', 'priority', 'responsibleUnit', 'behaviorDriver', 'targetDate', 'completedDate', 'progressNote', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.areaLabel is string && data.areaLabel.size() >= 1 && data.areaLabel.size() <= 120 &&
+        data.province is string && data.province.size() >= 1 && data.province.size() <= 80 &&
+        data.locationDetail is string && data.locationDetail.size() <= 240 &&
+        data.status in ['pending', 'in_progress', 'done'] &&
+        data.priority in ['critical', 'high', 'normal'] &&
+        data.responsibleUnit is string && data.responsibleUnit.size() >= 1 && data.responsibleUnit.size() <= 160 &&
+        data.behaviorDriver is string && data.behaviorDriver.size() <= 200 &&
+        data.targetDate is string && (data.targetDate == '' || isValidDateStr(data.targetDate)) &&
+        (!('completedDate' in data) || (data.completedDate is string && (data.completedDate == '' || isValidDateStr(data.completedDate)))) &&
+        data.progressNote is string && data.progressNote.size() <= 400 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isTerminalIncidentState(data) {
+      return data.severity in ['fatal_scene', 'fatal_transit', 'fatal_hospital', 'fatal_30d'] ||
+        data.hospitalOutcome == 'deceased';
+    }
+
+    // =========================================================================
+    // Collection Match Blocks
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().status == 'active') ||
+          (incoming().role == 'pending' && incoming().status == 'pending')
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Admin updates user role, status, agency, or assignedProvince
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'agency', 'assignedProvince', 'displayName', 'updatedAt'])) ||
+          // Action: Owner updates own displayName and agency only (cannot alter assignedProvince/role/status)
+          (userId == request.auth.uid &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'agency', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(userId) &&
+        isValidAdminEntry(incoming()) &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    match /form_fields/{fieldId} {
+      allow get: if isActiveOfficer() && isValidId(fieldId);
+      allow list: if isActiveOfficer();
+
+      allow create: if isAdmin() &&
+        isValidId(fieldId) &&
+        isValidFormField(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(fieldId) &&
+        isValidFormField(incoming()) &&
+        incoming().fieldKey == existing().fieldKey &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'section', 'fieldType', 'options', 'required', 'enabled', 'order', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(fieldId);
+    }
+
+    match /incidents/{incidentId} {
+      allow get: if isActiveOfficer() && isValidId(incidentId) && hasProvinceAccess(resource.data.province);
+      allow list: if isActiveOfficer() && hasProvinceAccess(resource.data.province);
+
+      allow create: if isActiveOfficer() &&
+        isValidId(incidentId) &&
+        isValidIncident(incoming()) &&
+        incoming().reportedBy == request.auth.uid &&
+        hasProvinceAccess(incoming().province) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveOfficer() &&
+        isValidId(incidentId) &&
+        isValidIncident(incoming()) &&
+        incoming().caseCode == existing().caseCode &&
+        incoming().reportedBy == existing().reportedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasProvinceAccess(existing().province) &&
+        hasProvinceAccess(incoming().province) && (
+          // Action: Admin full correction override (including terminal states)
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'incidentDate', 'incidentTime', 'province', 'district', 'subdistrict',
+            'locationDetail', 'lat', 'lng', 'roadType', 'roadGeometry', 'surfaceCondition',
+            'lightingCondition', 'victimRole', 'victimGender', 'victimAge', 'victimNationality',
+            'vehicleType', 'counterpartyVehicle', 'collisionType', 'helmetUsed', 'seatbeltUsed',
+            'alcoholSuspected', 'speedingSuspected', 'ems1669Dispatched', 'severity',
+            'hospitalOutcome', 'crashGroupId', 'emsRefCode', 'policeCaseNo', 'hospitalHn',
+            'followUpStage', 'followUpNote',
+            'customValues', 'reporterAgency', 'updatedAt'
+          ])) ||
+          // Action: Owner officer updates non-terminal record
+          (existing().reportedBy == request.auth.uid &&
+            !isTerminalIncidentState(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'incidentDate', 'incidentTime', 'province', 'district', 'subdistrict',
+              'locationDetail', 'lat', 'lng', 'roadType', 'roadGeometry', 'surfaceCondition',
+              'lightingCondition', 'victimRole', 'victimGender', 'victimAge', 'victimNationality',
+              'vehicleType', 'counterpartyVehicle', 'collisionType', 'helmetUsed', 'seatbeltUsed',
+              'alcoholSuspected', 'speedingSuspected', 'ems1669Dispatched', 'severity',
+              'hospitalOutcome', 'crashGroupId', 'emsRefCode', 'policeCaseNo', 'hospitalHn',
+              'followUpStage', 'followUpNote',
+              'customValues', 'reporterAgency', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isAdmin() && isValidId(incidentId);
+
+      // PDPA Isolated Victim PII Subcollection (Master Gate + Atomic Batch Support)
+      match /pii/{piiId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(incidentId) &&
+          piiId == 'victim' &&
+          exists(/databases/$(database)/documents/incidents/$(incidentId)) && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/incidents/$(incidentId)).data.reportedBy == request.auth.uid
+          );
+
+        allow list: if isAdmin();
+
+        allow create: if isActiveOfficer() &&
+          isValidId(incidentId) &&
+          piiId == 'victim' &&
+          isValidVictimPII(incoming()) &&
+          incoming().reportedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/incidents/$(incidentId)) &&
+          getAfter(/databases/$(database)/documents/incidents/$(incidentId)).data.reportedBy == request.auth.uid;
+
+        allow update: if isActiveOfficer() &&
+          isValidId(incidentId) &&
+          piiId == 'victim' &&
+          isValidVictimPII(incoming()) &&
+          incoming().reportedBy == existing().reportedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/incidents/$(incidentId)) && (
+            // Action: Admin updates victim PII
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'nationalIdRef', 'phoneNumber', 'homeAddress', 'medicalNote', 'updatedAt'
+            ])) ||
+            // Action: Reporting officer updates victim PII
+            (get(/databases/$(database)/documents/incidents/$(incidentId)).data.reportedBy == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'nationalIdRef', 'phoneNumber', 'homeAddress', 'medicalNote', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isAdmin() && isValidId(incidentId) && piiId == 'victim';
+      }
+
+      // PDPA-blurred Scene Evidence Photos Subcollection
+      match /photos/{photoId} {
+        allow get: if isActiveOfficer() &&
+          isValidId(incidentId) &&
+          isValidId(photoId) &&
+          exists(/databases/$(database)/documents/incidents/$(incidentId)) &&
+          hasProvinceAccess(get(/databases/$(database)/documents/incidents/$(incidentId)).data.province);
+
+        allow list: if isActiveOfficer() &&
+          isValidId(incidentId) &&
+          exists(/databases/$(database)/documents/incidents/$(incidentId)) &&
+          hasProvinceAccess(get(/databases/$(database)/documents/incidents/$(incidentId)).data.province);
+
+        allow create: if isActiveOfficer() &&
+          isValidId(incidentId) &&
+          isValidId(photoId) &&
+          isValidScenePhoto(incoming()) &&
+          incoming().reportedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/incidents/$(incidentId)) &&
+          hasProvinceAccess(get(/databases/$(database)/documents/incidents/$(incidentId)).data.province);
+
+        allow update: if false;
+
+        allow delete: if isActiveOfficer() &&
+          isValidId(incidentId) &&
+          isValidId(photoId) &&
+          (isAdmin() || existing().reportedBy == request.auth.uid);
+      }
+    }
+
+    match /hotspot_actions/{actionId} {
+      allow get: if isActiveOfficer() && isValidId(actionId) && hasProvinceAccess(resource.data.province);
+      allow list: if isActiveOfficer() && hasProvinceAccess(resource.data.province);
+
+      allow create: if isActiveOfficer() &&
+        isValidId(actionId) &&
+        isValidHotspotAction(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        hasProvinceAccess(incoming().province) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveOfficer() &&
+        isValidId(actionId) &&
+        isValidHotspotAction(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasProvinceAccess(existing().province) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'locationDetail', 'status', 'priority',
+          'responsibleUnit', 'behaviorDriver', 'targetDate', 'completedDate', 'progressNote', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(actionId);
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isActiveOfficer() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
