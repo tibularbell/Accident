@@ -16,6 +16,7 @@ interface MonthlyProgressReportProps {
   hotspotActions: HotspotAction[];
   currentUser: UserProfile;
   onOpenExecutiveSummary?: () => void;
+  onRecordMinutes?: (monthKey: string) => void;
 }
 
 const THAI_MONTHS = [
@@ -57,6 +58,7 @@ export const MonthlyProgressReport: React.FC<MonthlyProgressReportProps> = ({
   hotspotActions,
   currentUser,
   onOpenExecutiveSummary,
+  onRecordMinutes,
 }) => {
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
@@ -197,6 +199,16 @@ export const MonthlyProgressReport: React.FC<MonthlyProgressReportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onRecordMinutes && (
+            <button
+              type="button"
+              onClick={() => onRecordMinutes(selectedMonth)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 whitespace-nowrap shrink-0 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+            >
+              <CalendarDays className="h-4 w-4" />
+              <span>บันทึกมติเดือนนี้</span>
+            </button>
+          )}
           {onOpenExecutiveSummary && (
             <button
               type="button"

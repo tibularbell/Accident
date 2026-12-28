@@ -189,7 +189,7 @@ service cloud.firestore {
     function isValidAuditLog(data) {
       return data.keys().hasAll(['action', 'targetId', 'summary', 'actorUid', 'actorName', 'createdAt']) &&
         data.keys().hasOnly(['action', 'targetId', 'summary', 'actorUid', 'actorName', 'createdAt']) &&
-        data.action in ['create_incident', 'update_incident', 'delete_incident', 'update_user_role', 'manage_field', 'export_csv', 'manage_hotspot_action', 'upload_scene_photo'] &&
+        data.action in ['create_incident', 'update_incident', 'delete_incident', 'update_user_role', 'manage_field', 'export_csv', 'manage_hotspot_action', 'upload_scene_photo', 'merge_incidents', 'manage_meeting_minutes'] &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
         isValidId(data.actorUid) &&
@@ -223,6 +223,33 @@ service cloud.firestore {
         (!('completedDate' in data) || (data.completedDate is string && (data.completedDate == '' || isValidDateStr(data.completedDate)))) &&
         data.progressNote is string && data.progressNote.size() <= 400 &&
         isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMeetingMinutes(data) {
+      return data.keys().hasAll([
+          'monthKey', 'title', 'meetingDate', 'province', 'chairperson',
+          'attendeesSummary', 'agendaSummary', 'resolutionsText', 'kpiSnapshot',
+          'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'monthKey', 'title', 'meetingDate', 'province', 'chairperson',
+          'attendeesSummary', 'agendaSummary', 'resolutionsText', 'kpiSnapshot',
+          'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        isValidDateStr(data.meetingDate) &&
+        data.province is string && data.province.size() >= 1 && data.province.size() <= 80 &&
+        data.chairperson is string && data.chairperson.size() <= 120 &&
+        data.attendeesSummary is string && data.attendeesSummary.size() <= 400 &&
+        data.agendaSummary is string && data.agendaSummary.size() <= 1200 &&
+        data.resolutionsText is string && data.resolutionsText.size() <= 2000 &&
+        data.kpiSnapshot is map && data.kpiSnapshot.size() <= 15 &&
+        data.status in ['draft', 'approved'] &&
+        isValidId(data.createdBy) &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -460,6 +487,43 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdmin() && isValidId(actionId);
+    }
+
+    match /meeting_minutes/{meetingId} {
+      allow get: if isActiveOfficer() && isValidId(meetingId) && hasProvinceAccess(resource.data.province);
+      allow list: if isActiveOfficer() && hasProvinceAccess(resource.data.province);
+
+      allow create: if isActiveOfficer() &&
+        isValidId(meetingId) &&
+        isValidMeetingMinutes(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        hasProvinceAccess(incoming().province) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveOfficer() &&
+        isValidId(meetingId) &&
+        isValidMeetingMinutes(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasProvinceAccess(existing().province) &&
+        hasProvinceAccess(incoming().province) && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'monthKey', 'title', 'meetingDate', 'province', 'chairperson',
+            'attendeesSummary', 'agendaSummary', 'resolutionsText', 'kpiSnapshot',
+            'status', 'updatedAt'
+          ])) ||
+          (existing().createdBy == request.auth.uid &&
+            existing().status != 'approved' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'monthKey', 'title', 'meetingDate', 'chairperson',
+              'attendeesSummary', 'agendaSummary', 'resolutionsText', 'kpiSnapshot',
+              'status', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isAdmin() && isValidId(meetingId);
     }
 
     match /audit_logs/{logId} {

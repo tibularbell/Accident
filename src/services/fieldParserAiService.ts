@@ -21,7 +21,11 @@ export interface ParsedFieldNote {
   district?: string;
   subdistrict?: string;
   locationDetail?: string;
+  incidentDate?: string;
   incidentTime?: string;
+  emsRefCode?: string;
+  policeCaseNo?: string;
+  hospitalHn?: string;
   roadType?: RoadType | '';
   roadGeometry?: RoadGeometry | '';
   surfaceCondition?: SurfaceCondition | '';
@@ -40,6 +44,29 @@ export interface ParsedFieldNote {
   severity?: SeverityLevel | '';
   hospitalOutcome?: HospitalOutcome | '';
   detectedSignals: string[];
+  redactedCount?: number;
+}
+
+/**
+ * Redacts obvious Thai 13-digit national IDs and phone numbers on the client
+ * before sending pasted chat text to the server-side AI extraction route.
+ */
+export function maskPotentialPii(rawText: string): { masked: string; count: number } {
+  let count = 0;
+  // Thai 13-digit ID (with or without dashes/spaces)
+  let masked = rawText.replace(
+    /\b\d[\s-]?\d{4}[\s-]?\d{5}[\s-]?\d{2}[\s-]?\d\b/g,
+    () => {
+      count += 1;
+      return '[ปกปิดเลขบัตร]';
+    }
+  );
+  // Thai mobile/landline phone numbers (06/08/09/02 etc.)
+  masked = masked.replace(/\b0\d{1,2}[\s-]?\d{3}[\s-]?\d{3,4}\b/g, () => {
+    count += 1;
+    return '[ปกปิดเบอร์โทร]';
+  });
+  return { masked, count };
 }
 
 export async function parseFieldVoiceNote(rawNote: string): Promise<ParsedFieldNote> {
@@ -53,6 +80,7 @@ export async function parseFieldVoiceNote(rawNote: string): Promise<ParsedFieldN
     throw new Error('กรุณาพูดหรือพิมพ์ข้อความเหตุการณ์อย่างน้อย 6 ตัวอักษร');
   }
 
+  const { masked, count: redactedCount } = maskPotentialPii(trimmed);
   const idToken = await user.getIdToken();
   const response = await fetch('/api/parse-field-note', {
     method: 'POST',
@@ -60,7 +88,7 @@ export async function parseFieldVoiceNote(rawNote: string): Promise<ParsedFieldN
       'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({ rawNote: trimmed }),
+    body: JSON.stringify({ rawNote: masked }),
   });
 
   const data = (await response.json().catch(() => ({}))) as Partial<ParsedFieldNote> & {
@@ -77,7 +105,11 @@ export async function parseFieldVoiceNote(rawNote: string): Promise<ParsedFieldN
     district: data.district || '',
     subdistrict: data.subdistrict || '',
     locationDetail: data.locationDetail || '',
+    incidentDate: data.incidentDate || '',
     incidentTime: data.incidentTime || '',
+    emsRefCode: data.emsRefCode || '',
+    policeCaseNo: data.policeCaseNo || '',
+    hospitalHn: data.hospitalHn || '',
     roadType: data.roadType || '',
     roadGeometry: data.roadGeometry || '',
     surfaceCondition: data.surfaceCondition || '',
@@ -98,5 +130,7 @@ export async function parseFieldVoiceNote(rawNote: string): Promise<ParsedFieldN
     severity: data.severity || '',
     hospitalOutcome: data.hospitalOutcome || '',
     detectedSignals: Array.isArray(data.detectedSignals) ? data.detectedSignals : [],
+    redactedCount,
   };
 }
+

@@ -30,6 +30,9 @@ import {
   type HotspotAction,
   type HotspotActionPriority,
   type HotspotActionStatus,
+  type MeetingKpiSnapshot,
+  type MeetingMinutes,
+  type MeetingMinutesStatus,
   type ScenePhoto,
   type SeverityLevel,
   type UserProfile,
@@ -1326,3 +1329,321 @@ export async function bulkImportIncidents(
   }
 }
 
+// =============================================================================
+// Side-by-Side 3-Agency Incident Merge
+// =============================================================================
+
+export async function mergeIncidentRecords(
+  master: AccidentIncident,
+  duplicates: AccidentIncident[],
+  mergedValues: Partial<AccidentIncident>,
+  actor: UserProfile,
+  deleteDuplicates: boolean
+): Promise<{ deletedCount: number; linkedCount: number }> {
+  if (duplicates.length === 0) {
+    return { deletedCount: 0, linkedCount: 0 };
+  }
+
+  const canDelete = deleteDuplicates && actor.role === 'admin';
+  const safeGroupId = (
+    mergedValues.crashGroupId ||
+    master.crashGroupId ||
+    `MRG-${master.caseCode.slice(-10)}`
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, BLUEPRINT_LIMITS.crashGroupIdMax);
+
+  const safeDate =
+    mergedValues.incidentDate && BLUEPRINT_PATTERNS.date.test(mergedValues.incidentDate)
+      ? mergedValues.incidentDate
+      : master.incidentDate;
+  const safeTime =
+    mergedValues.incidentTime && BLUEPRINT_PATTERNS.time.test(mergedValues.incidentTime)
+      ? mergedValues.incidentTime
+      : master.incidentTime;
+  const safeLat =
+    typeof mergedValues.lat === 'number' && Number.isFinite(mergedValues.lat)
+      ? Math.max(-90, Math.min(90, Number(mergedValues.lat.toFixed(6))))
+      : master.lat;
+  const safeLng =
+    typeof mergedValues.lng === 'number' && Number.isFinite(mergedValues.lng)
+      ? Math.max(-180, Math.min(180, Number(mergedValues.lng.toFixed(6))))
+      : master.lng;
+  const safeAge =
+    typeof mergedValues.victimAge === 'number' && Number.isFinite(mergedValues.victimAge)
+      ? Math.max(0, Math.min(125, Math.round(mergedValues.victimAge)))
+      : master.victimAge;
+
+  const masterUpdate = {
+    incidentDate: safeDate,
+    incidentTime: safeTime,
+    province: clampString(mergedValues.province || master.province, BLUEPRINT_LIMITS.provinceMax),
+    district: clampString(mergedValues.district || master.district, BLUEPRINT_LIMITS.districtMax),
+    subdistrict: clampString(
+      mergedValues.subdistrict ?? master.subdistrict,
+      BLUEPRINT_LIMITS.subdistrictMax
+    ),
+    locationDetail: clampString(
+      mergedValues.locationDetail || master.locationDetail,
+      BLUEPRINT_LIMITS.locationDetailMax
+    ),
+    lat: safeLat,
+    lng: safeLng,
+    roadType: mergedValues.roadType ?? master.roadType,
+    roadGeometry: mergedValues.roadGeometry ?? master.roadGeometry,
+    surfaceCondition: mergedValues.surfaceCondition ?? master.surfaceCondition,
+    lightingCondition: mergedValues.lightingCondition ?? master.lightingCondition,
+    victimRole: mergedValues.victimRole ?? master.victimRole,
+    victimGender: mergedValues.victimGender ?? master.victimGender,
+    victimAge: safeAge,
+    victimNationality: clampString(
+      mergedValues.victimNationality || master.victimNationality,
+      BLUEPRINT_LIMITS.nationalityMax
+    ),
+    vehicleType: mergedValues.vehicleType ?? master.vehicleType,
+    counterpartyVehicle: mergedValues.counterpartyVehicle ?? master.counterpartyVehicle,
+    collisionType: mergedValues.collisionType ?? master.collisionType,
+    helmetUsed: mergedValues.helmetUsed ?? master.helmetUsed,
+    seatbeltUsed: mergedValues.seatbeltUsed ?? master.seatbeltUsed,
+    alcoholSuspected: mergedValues.alcoholSuspected ?? master.alcoholSuspected,
+    speedingSuspected:
+      mergedValues.speedingSuspected !== undefined
+        ? Boolean(mergedValues.speedingSuspected)
+        : master.speedingSuspected,
+    ems1669Dispatched:
+      mergedValues.ems1669Dispatched !== undefined
+        ? Boolean(mergedValues.ems1669Dispatched)
+        : master.ems1669Dispatched,
+    severity: mergedValues.severity ?? master.severity,
+    hospitalOutcome: mergedValues.hospitalOutcome ?? master.hospitalOutcome,
+    crashGroupId: safeGroupId,
+    emsRefCode: clampString(mergedValues.emsRefCode ?? master.emsRefCode ?? '', BLUEPRINT_LIMITS.refCodeMax),
+    policeCaseNo: clampString(
+      mergedValues.policeCaseNo ?? master.policeCaseNo ?? '',
+      BLUEPRINT_LIMITS.refCodeMax
+    ),
+    hospitalHn: clampString(
+      mergedValues.hospitalHn ?? master.hospitalHn ?? '',
+      BLUEPRINT_LIMITS.refCodeMax
+    ),
+    followUpStage: mergedValues.followUpStage ?? master.followUpStage ?? 'none',
+    followUpNote: clampString(
+      mergedValues.followUpNote ?? master.followUpNote ?? '',
+      BLUEPRINT_LIMITS.followUpNoteMax
+    ),
+    reporterAgency: clampString(
+      mergedValues.reporterAgency || master.reporterAgency,
+      BLUEPRINT_LIMITS.agencyMax
+    ),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'incidents', master.id), masterUpdate);
+
+    let deletedCount = 0;
+    let linkedCount = 0;
+    const dupCodes: string[] = [];
+
+    for (const dup of duplicates) {
+      if (dup.id === master.id) continue;
+      dupCodes.push(dup.caseCode);
+
+      if (canDelete) {
+        const piiRef = doc(db, 'incidents', dup.id, 'pii', 'victim');
+        const piiSnap = await getDoc(piiRef).catch(() => null);
+        if (piiSnap && piiSnap.exists()) {
+          batch.delete(piiRef);
+        }
+        batch.delete(doc(db, 'incidents', dup.id));
+        deletedCount += 1;
+      } else if (actor.role === 'admin' || dup.reportedBy === actor.uid) {
+        const noteText = `[เชื่อมโยงเคสซ้ำกับ ${master.caseCode}] ${dup.followUpNote || ''}`.trim();
+        batch.update(doc(db, 'incidents', dup.id), {
+          crashGroupId: safeGroupId,
+          followUpNote: clampString(noteText, BLUEPRINT_LIMITS.followUpNoteMax),
+          updatedAt: serverTimestamp(),
+        });
+        linkedCount += 1;
+      }
+    }
+
+    batch.set(doc(db, 'audit_logs', makeSafeId('log')), {
+      action: 'merge_incidents' as AuditAction,
+      targetId: master.id,
+      summary: clampString(
+        `รวมข้อมูลเคสซ้ำเข้าสู่ ${master.caseCode} จาก ${dupCodes.join(', ')} (${
+          canDelete ? `ลบซ้ำ ${deletedCount} เคส` : `เชื่อมโยงกลุ่ม ${linkedCount} เคส`
+        })`,
+        BLUEPRINT_LIMITS.summaryMax
+      ),
+      actorUid: actor.uid,
+      actorName: clampString(actor.displayName, BLUEPRINT_LIMITS.displayNameMax),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return { deletedCount, linkedCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `incidents/${master.id}`);
+  }
+}
+
+// =============================================================================
+// Monthly ศปถ. Meeting Minutes Archive (/meeting_minutes)
+// =============================================================================
+
+export interface MeetingMinutesDraft {
+  monthKey: string;
+  title: string;
+  meetingDate: string;
+  province: string;
+  chairperson: string;
+  attendeesSummary: string;
+  agendaSummary: string;
+  resolutionsText: string;
+  kpiSnapshot: MeetingKpiSnapshot;
+  status: MeetingMinutesStatus;
+}
+
+export function subscribeMeetingMinutes(
+  onData: (items: MeetingMinutes[]) => void,
+  onError: (err: Error) => void,
+  scopedProvince?: string
+): Unsubscribe {
+  const path = 'meeting_minutes';
+  const isScoped = Boolean(scopedProvince && scopedProvince !== 'all');
+  const q = isScoped
+    ? query(collection(db, path), where('province', '==', scopedProvince), limit(60))
+    : query(collection(db, path), limit(60));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows: MeetingMinutes[] = snapshot.docs.map((d) => ({
+        ...(d.data() as Omit<MeetingMinutes, 'id'>),
+        id: d.id,
+      }));
+      rows.sort((a, b) =>
+        `${b.monthKey} ${b.meetingDate}`.localeCompare(`${a.monthKey} ${a.meetingDate}`)
+      );
+      onData(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function saveMeetingMinutes(
+  existingId: string | null,
+  draft: MeetingMinutesDraft,
+  actor: UserProfile
+): Promise<string> {
+  const meetingId = existingId ?? makeSafeId('mtg');
+  const path = `meeting_minutes/${meetingId}`;
+  const isEdit = Boolean(existingId);
+
+  const safeMonth = BLUEPRINT_PATTERNS.monthKey.test(draft.monthKey)
+    ? draft.monthKey
+    : new Date().toISOString().slice(0, 7);
+  const safeDate = BLUEPRINT_PATTERNS.date.test(draft.meetingDate)
+    ? draft.meetingDate
+    : new Date().toISOString().slice(0, 10);
+  const safeProvince = clampString(draft.province || 'ทั่วประเทศ', BLUEPRINT_LIMITS.provinceMax);
+
+  const safeKpi: MeetingKpiSnapshot = {
+    total: Math.max(0, Math.round(Number(draft.kpiSnapshot.total) || 0)),
+    fatal: Math.max(0, Math.round(Number(draft.kpiSnapshot.fatal) || 0)),
+    severe: Math.max(0, Math.round(Number(draft.kpiSnapshot.severe) || 0)),
+    emsPct: Math.max(0, Math.min(100, Math.round(Number(draft.kpiSnapshot.emsPct) || 0))),
+    helmetPct: Math.max(0, Math.min(100, Math.round(Number(draft.kpiSnapshot.helmetPct) || 0))),
+    alcoholPct: Math.max(0, Math.min(100, Math.round(Number(draft.kpiSnapshot.alcoholPct) || 0))),
+    actionsDone: Math.max(0, Math.round(Number(draft.kpiSnapshot.actionsDone) || 0)),
+    actionsTotal: Math.max(0, Math.round(Number(draft.kpiSnapshot.actionsTotal) || 0)),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    if (isEdit) {
+      const updatePayload: Record<string, unknown> = {
+        monthKey: safeMonth,
+        title: clampString(draft.title || 'บันทึกการประชุม ศปถ. ประจำเดือน', BLUEPRINT_LIMITS.meetingTitleMax),
+        meetingDate: safeDate,
+        chairperson: clampString(draft.chairperson || '', BLUEPRINT_LIMITS.meetingChairMax),
+        attendeesSummary: clampString(draft.attendeesSummary || '', BLUEPRINT_LIMITS.meetingAttendeesMax),
+        agendaSummary: clampString(draft.agendaSummary || '', BLUEPRINT_LIMITS.meetingAgendaMax),
+        resolutionsText: clampString(draft.resolutionsText || '', BLUEPRINT_LIMITS.meetingResolutionsMax),
+        kpiSnapshot: safeKpi,
+        status: draft.status === 'approved' ? 'approved' : 'draft',
+        updatedAt: serverTimestamp(),
+      };
+      if (actor.role === 'admin') {
+        updatePayload.province = safeProvince;
+      }
+      batch.update(doc(db, 'meeting_minutes', meetingId), updatePayload);
+    } else {
+      batch.set(doc(db, 'meeting_minutes', meetingId), {
+        monthKey: safeMonth,
+        title: clampString(draft.title || 'บันทึกการประชุม ศปถ. ประจำเดือน', BLUEPRINT_LIMITS.meetingTitleMax),
+        meetingDate: safeDate,
+        province: safeProvince,
+        chairperson: clampString(draft.chairperson || '', BLUEPRINT_LIMITS.meetingChairMax),
+        attendeesSummary: clampString(draft.attendeesSummary || '', BLUEPRINT_LIMITS.meetingAttendeesMax),
+        agendaSummary: clampString(draft.agendaSummary || '', BLUEPRINT_LIMITS.meetingAgendaMax),
+        resolutionsText: clampString(draft.resolutionsText || '', BLUEPRINT_LIMITS.meetingResolutionsMax),
+        kpiSnapshot: safeKpi,
+        status: draft.status === 'approved' ? 'approved' : 'draft',
+        createdBy: actor.uid,
+        createdByName: clampString(actor.displayName, BLUEPRINT_LIMITS.displayNameMax),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'audit_logs', makeSafeId('log')), {
+      action: 'manage_meeting_minutes' as AuditAction,
+      targetId: meetingId,
+      summary: clampString(
+        `${isEdit ? 'แก้ไข' : 'บันทึก'}มติประชุม ศปถ. เดือน ${safeMonth} (${safeProvince})`,
+        BLUEPRINT_LIMITS.summaryMax
+      ),
+      actorUid: actor.uid,
+      actorName: clampString(actor.displayName, BLUEPRINT_LIMITS.displayNameMax),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return meetingId;
+  } catch (error) {
+    handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteMeetingMinutes(
+  meetingId: string,
+  title: string,
+  actor: UserProfile
+): Promise<void> {
+  const path = `meeting_minutes/${meetingId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'meeting_minutes', meetingId));
+    batch.set(doc(db, 'audit_logs', makeSafeId('log')), {
+      action: 'manage_meeting_minutes' as AuditAction,
+      targetId: meetingId,
+      summary: clampString(`ลบบันทึกการประชุม "${title}"`, BLUEPRINT_LIMITS.summaryMax),
+      actorUid: actor.uid,
+      actorName: clampString(actor.displayName, BLUEPRINT_LIMITS.displayNameMax),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

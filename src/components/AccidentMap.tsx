@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AdvancedMarker,
   APIProvider,
@@ -8,8 +8,10 @@ import {
   Pin,
   useAdvancedMarkerRef,
   useApiLoadingStatus,
+  useMap,
+  useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import { Crosshair, Info, Layers, MapPin } from 'lucide-react';
+import { Crosshair, Flame, Info, Layers, MapPin } from 'lucide-react';
 import {
   type AccidentIncident,
   isFatalSeverity,
@@ -32,6 +34,7 @@ interface AccidentMapProps {
   onAnalyzeSpot?: (incident: AccidentIncident) => void;
   highlightedIncidentIds?: string[];
   heightClassName?: string;
+  mapLayer?: 'pins' | 'heatmap';
 }
 
 function getSeverityColor(severity: SeverityLevel): {
@@ -51,6 +54,103 @@ function getSeverityColor(severity: SeverityLevel): {
   }
   return { bg: '#16A34A', border: '#166534', glyph: '#FFFFFF', label: 'เล็กน้อย' };
 }
+
+function getHeatmapWeight(severity: SeverityLevel): {
+  weight: number;
+  color: string;
+  gradientId: string;
+} {
+  if (isFatalSeverity(severity)) {
+    return { weight: 1.0, color: '#DC2626', gradientId: 'heat-critical' };
+  }
+  if (severity === 'severe') {
+    return { weight: 0.72, color: '#EA580C', gradientId: 'heat-high' };
+  }
+  if (severity === 'moderate') {
+    return { weight: 0.48, color: '#D97706', gradientId: 'heat-medium' };
+  }
+  return { weight: 0.3, color: '#0284C7', gradientId: 'heat-low' };
+}
+
+interface HeatmapCirclesOverlayProps {
+  incidents: AccidentIncident[];
+  highlightedIncidentIds: string[];
+  active: boolean;
+}
+
+const HeatmapCirclesOverlay: React.FC<HeatmapCirclesOverlayProps> = ({
+  incidents,
+  highlightedIncidentIds,
+  active,
+}) => {
+  const map = useMap();
+  const mapsLib = useMapsLibrary('maps');
+  const [zoom, setZoom] = useState<number>(6);
+
+  useEffect(() => {
+    if (!map) return;
+    const current = map.getZoom();
+    if (typeof current === 'number') setZoom(current);
+    const listener = map.addListener('zoom_changed', () => {
+      const z = map.getZoom();
+      if (typeof z === 'number') setZoom(z);
+    });
+    return () => {
+      listener.remove();
+    };
+  }, [map]);
+
+  useEffect(() => {
+    if (!map || !mapsLib || !active) return;
+
+    // Scale circle radius in meters inversely with zoom so density stays legible at national & street levels
+    const baseMeters = Math.max(250, Math.min(48000, 1800000 / Math.pow(2, zoom - 3)));
+    const circles: Array<{ setMap: (target: null) => void }> = [];
+
+    for (const inc of incidents) {
+      const { weight, color } = getHeatmapWeight(inc.severity);
+      const isHighlighted = highlightedIncidentIds.includes(inc.id);
+
+      // Outer halo
+      circles.push(
+        new mapsLib.Circle({
+          map,
+          center: { lat: inc.lat, lng: inc.lng },
+          radius: baseMeters * (0.9 + weight * 0.75),
+          fillColor: color,
+          fillOpacity: 0.14 + weight * 0.1,
+          strokeWeight: isHighlighted ? 2 : 0,
+          strokeColor: isHighlighted ? '#0284C7' : color,
+          strokeOpacity: isHighlighted ? 0.9 : 0,
+          clickable: false,
+          zIndex: Math.round(weight * 100),
+        })
+      );
+
+      // Inner dense core
+      circles.push(
+        new mapsLib.Circle({
+          map,
+          center: { lat: inc.lat, lng: inc.lng },
+          radius: baseMeters * (0.4 + weight * 0.3),
+          fillColor: color,
+          fillOpacity: 0.24 + weight * 0.16,
+          strokeWeight: 0,
+          clickable: false,
+          zIndex: Math.round(weight * 100) + 10,
+        })
+      );
+    }
+
+    return () => {
+      for (const c of circles) {
+        c.setMap(null);
+      }
+    };
+  }, [map, mapsLib, active, incidents, highlightedIncidentIds, zoom]);
+
+  return null;
+};
 
 interface IncidentMarkerProps {
   incident: AccidentIncident;
@@ -104,11 +204,19 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
   onSelectIncident,
   onAnalyzeSpot,
   highlightedIncidentIds = [],
+  mapLayer = 'pins',
   onFallbackNeeded,
 }) => {
   const status = useApiLoadingStatus();
   const [selectedIncident, setSelectedIncident] = useState<AccidentIncident | null>(null);
   const [selectedMarker, setSelectedMarker] = useState<AdvancedMarkerInstance | null>(null);
+
+  useEffect(() => {
+    if (mapLayer === 'heatmap') {
+      setSelectedIncident(null);
+      setSelectedMarker(null);
+    }
+  }, [mapLayer]);
 
   const defaultCenter = useMemo(() => {
     if (pickerMode && pickedLat && pickedLng) {
@@ -156,7 +264,16 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
         </AdvancedMarker>
       )}
 
+      {!pickerMode && (
+        <HeatmapCirclesOverlay
+          incidents={incidents}
+          highlightedIncidentIds={highlightedIncidentIds}
+          active={mapLayer === 'heatmap'}
+        />
+      )}
+
       {!pickerMode &&
+        mapLayer === 'pins' &&
         incidents.map((inc) => (
           <IncidentMarker
             key={inc.id}
@@ -168,7 +285,7 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
           />
         ))}
 
-      {!pickerMode && selectedIncident && selectedMarker && (
+      {!pickerMode && mapLayer === 'pins' && selectedIncident && selectedMarker && (
         <InfoWindow
           anchor={selectedMarker}
           pixelOffset={[0, -4]}
@@ -267,9 +384,16 @@ const SpatialFallbackMap: React.FC<AccidentMapProps> = ({
   onSelectIncident,
   onAnalyzeSpot,
   highlightedIncidentIds = [],
+  mapLayer = 'pins',
 }) => {
   const [regionId, setRegionId] = useState<string>('all');
   const [activePin, setActivePin] = useState<AccidentIncident | null>(null);
+
+  useEffect(() => {
+    if (mapLayer === 'heatmap') {
+      setActivePin(null);
+    }
+  }, [mapLayer]);
 
   const bounds = useMemo(() => {
     return REGION_PRESETS.find((r) => r.id === regionId) || TH_BOUNDS;
@@ -375,6 +499,29 @@ const SpatialFallbackMap: React.FC<AccidentMapProps> = ({
             </g>
           ))}
 
+          <defs>
+            <radialGradient id="heat-critical" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#DC2626" stopOpacity="0.65" />
+              <stop offset="45%" stopColor="#EF4444" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#EF4444" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="heat-high" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#EA580C" stopOpacity="0.55" />
+              <stop offset="45%" stopColor="#F97316" stopOpacity="0.26" />
+              <stop offset="100%" stopColor="#F97316" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="heat-medium" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#D97706" stopOpacity="0.45" />
+              <stop offset="50%" stopColor="#F59E0B" stopOpacity="0.2" />
+              <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="heat-low" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#0284C7" stopOpacity="0.38" />
+              <stop offset="50%" stopColor="#38BDF8" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+
           {/* Thailand geographic silhouette */}
           <path
             d={outlinePath}
@@ -385,8 +532,34 @@ const SpatialFallbackMap: React.FC<AccidentMapProps> = ({
             className="text-sky-700 dark:text-sky-400"
           />
 
+          {/* Heatmap density layer */}
+          {!pickerMode &&
+            mapLayer === 'heatmap' &&
+            incidents.map((inc) => {
+              const pt = projectPoint(inc.lat, inc.lng);
+              if (pt.x < -60 || pt.x > 860 || pt.y < -60 || pt.y > 660) return null;
+              const { weight, gradientId } = getHeatmapWeight(inc.severity);
+              const isHighlighted = highlightedIncidentIds.includes(inc.id);
+              const radius = regionId === 'all' ? 24 + weight * 26 : 36 + weight * 38;
+              return (
+                <g key={`heat-${inc.id}`} transform={`translate(${pt.x}, ${pt.y})`}>
+                  <circle r={radius} fill={`url(#${gradientId})`} />
+                  {isHighlighted && (
+                    <circle
+                      r={14}
+                      fill="none"
+                      stroke="#0284C7"
+                      strokeWidth={1.75}
+                      strokeDasharray="3 2"
+                    />
+                  )}
+                </g>
+              );
+            })}
+
           {/* Incident markers */}
           {!pickerMode &&
+            mapLayer === 'pins' &&
             incidents.map((inc) => {
               const pt = projectPoint(inc.lat, inc.lng);
               if (pt.x < 0 || pt.x > 800 || pt.y < 0 || pt.y > 600) return null;
@@ -451,7 +624,7 @@ const SpatialFallbackMap: React.FC<AccidentMapProps> = ({
           </div>
         )}
 
-        {!pickerMode && activePin && (
+        {!pickerMode && mapLayer === 'pins' && activePin && (
           <div className="absolute right-3 top-3 z-10 w-72 rounded-xl border border-slate-200 bg-white p-3.5 shadow-lg dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -503,6 +676,7 @@ const SpatialFallbackMap: React.FC<AccidentMapProps> = ({
 
 export const AccidentMap: React.FC<AccidentMapProps> = (props) => {
   const [useFallback, setUseFallback] = useState<boolean>(!MAPS_API_KEY);
+  const [mapLayer, setMapLayer] = useState<'pins' | 'heatmap'>('pins');
   const heightClass = props.heightClassName || 'h-[480px] lg:h-[580px]';
 
   const handleUseDeviceGps = () => {
@@ -525,37 +699,85 @@ export const AccidentMap: React.FC<AccidentMapProps> = (props) => {
     <div className="space-y-3">
       {!props.pickerMode && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
-            <span className="font-medium text-slate-900 dark:text-slate-100">
-              ระดับความรุนแรงจุดเกิดเหตุ:
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
-              เสียชีวิต
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-600" aria-hidden="true" />
-              บาดเจ็บสาหัส
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-sky-600" aria-hidden="true" />
-              ปานกลาง
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden="true" />
-              เล็กน้อย
-            </span>
-          </div>
-          {MAPS_API_KEY && (
-            <button
-              type="button"
-              onClick={() => setUseFallback((v) => !v)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              <span>{useFallback ? 'สลับเป็น Google Maps' : 'สลับเป็นแผนที่พิกัดโครงร่าง'}</span>
-            </button>
+          {mapLayer === 'pins' ? (
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-medium text-slate-900 dark:text-slate-100">
+                ระดับความรุนแรงจุดเกิดเหตุ:
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
+                เสียชีวิต
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-600" aria-hidden="true" />
+                บาดเจ็บสาหัส
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-sky-600" aria-hidden="true" />
+                ปานกลาง
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden="true" />
+                เล็กน้อย
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-medium text-slate-900 dark:text-slate-100">
+                ความหนาแน่นความเสี่ยง:
+              </span>
+              <span>ต่ำ</span>
+              <span
+                className="h-2.5 w-32 rounded-full bg-gradient-to-r from-sky-500 via-amber-500 to-red-600"
+                aria-hidden="true"
+              />
+              <span>วิกฤต</span>
+            </div>
           )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800"
+              role="group"
+              aria-label="สลับชั้นข้อมูลแผนที่"
+            >
+              <button
+                type="button"
+                onClick={() => setMapLayer('pins')}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  mapLayer === 'pins'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                <span>หมุดจุดเกิดเหตุ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMapLayer('heatmap')}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  mapLayer === 'heatmap'
+                    ? 'bg-white text-red-700 shadow-xs dark:bg-slate-900 dark:text-red-400'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                <span>แผนที่ความหนาแน่น</span>
+              </button>
+            </div>
+
+            {MAPS_API_KEY && (
+              <button
+                type="button"
+                onClick={() => setUseFallback((v) => !v)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>{useFallback ? 'สลับเป็น Google Maps' : 'สลับเป็นแผนที่พิกัดโครงร่าง'}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -577,10 +799,14 @@ export const AccidentMap: React.FC<AccidentMapProps> = (props) => {
 
       <div className={`w-full overflow-hidden rounded-xl ${heightClass}`}>
         {useFallback || !MAPS_API_KEY ? (
-          <SpatialFallbackMap {...props} />
+          <SpatialFallbackMap {...props} mapLayer={mapLayer} />
         ) : (
           <APIProvider apiKey={MAPS_API_KEY} libraries={['marker']} language="th" region="TH">
-            <GoogleMapInner {...props} onFallbackNeeded={() => setUseFallback(true)} />
+            <GoogleMapInner
+              {...props}
+              mapLayer={mapLayer}
+              onFallbackNeeded={() => setUseFallback(true)}
+            />
           </APIProvider>
         )}
       </div>

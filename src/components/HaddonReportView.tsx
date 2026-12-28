@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CalendarDays,
   Download,
   FileSpreadsheet,
@@ -25,6 +26,7 @@ import {
 } from '../types/accident';
 import { DataQualityPanel } from './DataQualityPanel';
 import { getFollowUpAlertStatus } from './FollowUpQueueView';
+import { MeetingMinutesPanel } from './MeetingMinutesPanel';
 import { MonthlyProgressReport } from './MonthlyProgressReport';
 
 import { type AgencyReportFormat } from '../services/reportExportService';
@@ -39,6 +41,8 @@ interface HaddonReportViewProps {
   onExportCsv: (format?: AgencyReportFormat) => void;
   onSelectIncident?: (inc: AccidentIncident) => void;
   onOpenExecutiveSummary?: () => void;
+  scopedProvince?: string;
+  onNotify?: (msg: string) => void;
 }
 
 const PHASE_THAI_LABEL: Record<string, string> = {
@@ -65,8 +69,11 @@ export const HaddonReportView: React.FC<HaddonReportViewProps> = ({
   onExportCsv,
   onSelectIncident,
   onOpenExecutiveSummary,
+  scopedProvince,
+  onNotify,
 }) => {
-  const [activeTab, setActiveTab] = useState<'haddon' | 'monthly' | 'quality'>('haddon');
+  const [activeTab, setActiveTab] = useState<'haddon' | 'monthly' | 'minutes' | 'quality'>('haddon');
+  const [pendingMeetingMonth, setPendingMeetingMonth] = useState<string | null>(null);
   const [aiAnalysis, setAiAnalysis] = useState<HaddonAiAnalysis | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -311,6 +318,18 @@ export const HaddonReportView: React.FC<HaddonReportViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('minutes')}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'minutes'
+                ? 'bg-slate-900 text-white dark:bg-sky-600'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <BookOpen className="h-4 w-4" />
+            <span>มติประชุม & คลัง</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('quality')}
             className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'quality'
@@ -343,6 +362,22 @@ export const HaddonReportView: React.FC<HaddonReportViewProps> = ({
           hotspotActions={hotspotActions}
           currentUser={currentUser}
           onOpenExecutiveSummary={onOpenExecutiveSummary}
+          onRecordMinutes={(mk) => {
+            setPendingMeetingMonth(mk);
+            setActiveTab('minutes');
+          }}
+        />
+      )}
+
+      {activeTab === 'minutes' && (
+        <MeetingMinutesPanel
+          incidents={allIncidents ?? incidents}
+          hotspotActions={hotspotActions}
+          currentUser={currentUser}
+          scopedProvince={scopedProvince}
+          initialMonthKey={pendingMeetingMonth}
+          onClearInitialMonth={() => setPendingMeetingMonth(null)}
+          onNotify={onNotify}
         />
       )}
 

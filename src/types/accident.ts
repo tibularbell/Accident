@@ -143,7 +143,9 @@ export type AuditAction =
   | 'manage_field'
   | 'export_csv'
   | 'manage_hotspot_action'
-  | 'upload_scene_photo';
+  | 'upload_scene_photo'
+  | 'merge_incidents'
+  | 'manage_meeting_minutes';
 
 export interface AuditLog {
   id: string;
@@ -197,6 +199,42 @@ export const HOTSPOT_PRIORITY_LABELS: Record<HotspotActionPriority, string> = {
   normal: 'ปกติ',
 };
 
+export type MeetingMinutesStatus = 'draft' | 'approved';
+
+export interface MeetingKpiSnapshot {
+  total: number;
+  fatal: number;
+  severe: number;
+  emsPct: number;
+  helmetPct: number;
+  alcoholPct: number;
+  actionsDone: number;
+  actionsTotal: number;
+}
+
+export interface MeetingMinutes {
+  id: string;
+  monthKey: string;
+  title: string;
+  meetingDate: string;
+  province: string;
+  chairperson: string;
+  attendeesSummary: string;
+  agendaSummary: string;
+  resolutionsText: string;
+  kpiSnapshot: MeetingKpiSnapshot;
+  status: MeetingMinutesStatus;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export const MEETING_STATUS_LABELS: Record<MeetingMinutesStatus, string> = {
+  draft: 'ฉบับร่าง',
+  approved: 'รับรองมติแล้ว',
+};
+
 export const BLUEPRINT_LIMITS = {
   uidMax: 128,
   displayNameMax: 120,
@@ -226,12 +264,18 @@ export const BLUEPRINT_LIMITS = {
   actionLocationMax: 240,
   actionBehaviorMax: 200,
   actionNoteMax: 400,
+  meetingTitleMax: 160,
+  meetingChairMax: 120,
+  meetingAttendeesMax: 400,
+  meetingAgendaMax: 1200,
+  meetingResolutionsMax: 2000,
 } as const;
 
 export const BLUEPRINT_PATTERNS = {
   id: /^[a-zA-Z0-9_-]+$/,
   caseCode: /^[a-zA-Z0-9_-]+$/,
   date: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
+  monthKey: /^[0-9]{4}-[0-9]{2}$/,
   time: /^[0-9]{2}:[0-9]{2}$/,
   fieldKey: /^[a-zA-Z0-9_]+$/,
 } as const;

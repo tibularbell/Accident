@@ -358,7 +358,7 @@
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["create_incident", "update_incident", "delete_incident", "update_user_role", "manage_field", "export_csv", "manage_hotspot_action", "upload_scene_photo"]
+          "enum": ["create_incident", "update_incident", "delete_incident", "update_user_role", "manage_field", "export_csv", "manage_hotspot_action", "upload_scene_photo", "merge_incidents", "manage_meeting_minutes"]
         },
         "targetId": {
           "type": "string",
@@ -476,6 +476,72 @@
         }
       },
       "required": ["title", "areaLabel", "province", "locationDetail", "status", "priority", "responsibleUnit", "behaviorDriver", "targetDate", "progressNote", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MeetingMinutes": {
+      "title": "MeetingMinutes",
+      "description": "Monthly ศปถ. executive meeting minutes, resolutions, and KPI snapshot archive.",
+      "type": "object",
+      "properties": {
+        "monthKey": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "meetingDate": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "province": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "chairperson": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "attendeesSummary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "agendaSummary": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "resolutionsText": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "kpiSnapshot": {
+          "type": "object"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "approved"]
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["monthKey", "title", "meetingDate", "province", "chairperson", "attendeesSummary", "agendaSummary", "resolutionsText", "kpiSnapshot", "status", "createdBy", "createdByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -506,6 +572,10 @@
     "/hotspot_actions/{actionId}": {
       "schema": { "$ref": "#/entities/HotspotAction" },
       "description": "Black-spot remediation tracking tasks (Kanban board)."
+    },
+    "/meeting_minutes/{meetingId}": {
+      "schema": { "$ref": "#/entities/MeetingMinutes" },
+      "description": "Monthly executive meeting minutes and resolution archive scoped by province."
     },
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

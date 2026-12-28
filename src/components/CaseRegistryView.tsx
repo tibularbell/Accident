@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, Download, Plus, Search, ShieldCheck, Upload } from 'lucide-react';
+import { ArrowUpDown, Download, GitMerge, Plus, Search, ShieldCheck, Upload } from 'lucide-react';
 import {
   type AccidentIncident,
   ALCOHOL_LABELS,
@@ -13,6 +13,7 @@ import {
   VEHICLE_LABELS,
 } from '../types/accident';
 import { analyzeDatasetQuality } from '../services/dataQualityService';
+import { findDuplicateClusters } from '../services/duplicateDetection';
 import { type AgencyReportFormat } from '../services/reportExportService';
 
 interface CaseRegistryViewProps {
@@ -27,6 +28,7 @@ interface CaseRegistryViewProps {
   onCreateNew: () => void;
   onExportCsv: (format?: AgencyReportFormat) => void;
   onOpenCsvImport?: () => void;
+  onOpenMerge?: (items: AccidentIncident[]) => void;
 }
 
 export const CaseRegistryView: React.FC<CaseRegistryViewProps> = ({
@@ -41,11 +43,22 @@ export const CaseRegistryView: React.FC<CaseRegistryViewProps> = ({
   onCreateNew,
   onExportCsv,
   onOpenCsvImport,
+  onOpenMerge,
 }) => {
   const [sortAsc, setSortAsc] = useState(false);
   const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const qualityReport = useMemo(() => analyzeDatasetQuality(incidents), [incidents]);
+  const duplicateClusters = useMemo(() => findDuplicateClusters(incidents), [incidents]);
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 3) return [...prev.slice(1), id];
+      return [...prev, id];
+    });
+  };
 
   const sorted = useMemo(() => {
     const base = incompleteOnly
@@ -195,6 +208,68 @@ export const CaseRegistryView: React.FC<CaseRegistryViewProps> = ({
         </div>
       )}
 
+      {/* Duplicate Merge Action Strip */}
+      {!loading && onOpenMerge && (duplicateClusters.length > 0 || selectedIds.length >= 2) && (
+        <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+              <GitMerge className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <span>
+                {duplicateClusters.length > 0
+                  ? `ตรวจพบคู่เคสที่อาจซ้ำข้ามหน่วยงาน ${duplicateClusters.length} กลุ่ม`
+                  : 'เทียบข้อมูลเคสที่เลือกไว้แบบเคียงข้าง'}
+              </span>
+            </div>
+            {selectedIds.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const items = selectedIds
+                    .map((id) => incidents.find((i) => i.id === id))
+                    .filter((x): x is AccidentIncident => Boolean(x));
+                  if (items.length >= 2) {
+                    onOpenMerge(items);
+                    setSelectedIds([]);
+                  }
+                }}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-[11px] font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                <span>เทียบและรวมเคสที่เลือก ({selectedIds.length})</span>
+              </button>
+            )}
+          </div>
+
+          {duplicateClusters.length > 0 && (
+            <div className="grid gap-2 md:grid-cols-2">
+              {duplicateClusters.slice(0, 4).map((cl) => (
+                <div
+                  key={cl.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-amber-200/80 bg-white px-3 py-2 dark:border-amber-900/50 dark:bg-slate-900"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      {cl.incidents.map((i) => i.caseCode).join(' ↔ ')}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {cl.reasons.join(' · ')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenMerge(cl.incidents)}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 whitespace-nowrap shrink-0 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                  >
+                    <GitMerge className="h-3 w-3" />
+                    <span>เทียบและรวม</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         {loading ? (
           <p className="p-6 text-sm text-slate-500">กำลังโหลดทะเบียนข้อมูล...</p>
@@ -209,6 +284,11 @@ export const CaseRegistryView: React.FC<CaseRegistryViewProps> = ({
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+                  {onOpenMerge && (
+                    <th className="w-10 px-3 py-3 text-center font-medium" title="เลือก 2-3 เคสเพื่อเทียบและรวม">
+                      รวม
+                    </th>
+                  )}
                   <th className="px-4 py-3 font-medium">รหัสเคส</th>
                   <th className="px-4 py-3 font-medium">วัน-เวลา</th>
                   <th className="px-4 py-3 font-medium">จังหวัด / สถานที่</th>
@@ -227,12 +307,32 @@ export const CaseRegistryView: React.FC<CaseRegistryViewProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {sorted.map((inc) => {
                   const fatal = isFatalSeverity(inc.severity);
+                  const isChecked = selectedIds.includes(inc.id);
                   return (
                     <tr
                       key={inc.id}
                       onClick={() => onSelectIncident(inc)}
-                      className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                      className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60 ${
+                        isChecked ? 'bg-sky-50/50 dark:bg-sky-950/30' : ''
+                      }`}
                     >
+                      {onOpenMerge && (
+                        <td
+                          className="px-3 py-3 text-center"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelect(inc.id);
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            aria-label={`เลือกเคส ${inc.caseCode} เพื่อเทียบและรวม`}
+                            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                          />
+                        </td>
+                      )}
                       <td className="px-4 py-3 font-mono font-medium text-slate-900 whitespace-nowrap dark:text-slate-100">
                         <div>{inc.caseCode}</div>
                         {inc.crashGroupId && (

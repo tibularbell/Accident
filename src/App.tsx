@@ -18,7 +18,9 @@ import {
 } from 'lucide-react';
 import { AccidentMap } from './components/AccidentMap';
 import { AdminStudioView } from './components/AdminStudioView';
+import { CaseMergeModal } from './components/CaseMergeModal';
 import { CaseRegistryView } from './components/CaseRegistryView';
+import { CorridorRankingPanel } from './components/CorridorRankingPanel';
 import { CsvImportModal } from './components/CsvImportModal';
 import { ExecutiveSummaryModal } from './components/ExecutiveSummaryModal';
 import { FollowUpQueueView, getFollowUpAlertStatus } from './components/FollowUpQueueView';
@@ -99,6 +101,7 @@ export default function App() {
   const [detailIncident, setDetailIncident] = useState<AccidentIncident | null>(null);
   const [highlightedMapIds, setHighlightedMapIds] = useState<string[]>([]);
   const [spotAnalyzeTarget, setSpotAnalyzeTarget] = useState<AccidentIncident | null>(null);
+  const [mergeCandidates, setMergeCandidates] = useState<AccidentIncident[] | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Pending user agency edit
@@ -682,6 +685,11 @@ export default function App() {
                 onSelectIncident={setDetailIncident}
                 onAnalyzeSpot={(inc) => setSpotAnalyzeTarget(inc)}
               />
+              <CorridorRankingPanel
+                incidents={filteredIncidents}
+                highlightedIds={highlightedMapIds}
+                onHighlightIds={setHighlightedMapIds}
+              />
               <MapHotspotAnalyzer
                 incidents={filteredIncidents}
                 spotTriggerIncident={spotAnalyzeTarget}
@@ -727,6 +735,8 @@ export default function App() {
               onExportCsv={(fmt) => void handleExportCsv(fmt)}
               onSelectIncident={setDetailIncident}
               onOpenExecutiveSummary={() => setExecSummaryOpen(true)}
+              scopedProvince={scopedProvince}
+              onNotify={showToast}
             />
           )}
 
@@ -747,6 +757,7 @@ export default function App() {
               }}
               onExportCsv={(fmt) => void handleExportCsv(fmt)}
               onOpenCsvImport={() => setCsvImportOpen(true)}
+              onOpenMerge={(items) => setMergeCandidates(items)}
             />
           )}
 
@@ -819,6 +830,10 @@ export default function App() {
             setFormOpen(true);
           }}
           onDelete={(inc) => void handleDeleteIncident(inc)}
+          onOpenMerge={(items) => {
+            setDetailIncident(null);
+            setMergeCandidates(items);
+          }}
         />
       )}
 
@@ -841,6 +856,15 @@ export default function App() {
           currentUser={userProfile}
           scopedProvince={scopedProvince}
           onClose={() => setExecSummaryOpen(false)}
+        />
+      )}
+
+      {mergeCandidates && userProfile && (
+        <CaseMergeModal
+          incidents={mergeCandidates}
+          currentUser={userProfile}
+          onClose={() => setMergeCandidates(null)}
+          onMerged={(msg) => showToast(msg)}
         />
       )}
 

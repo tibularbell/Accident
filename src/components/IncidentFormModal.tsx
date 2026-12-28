@@ -291,8 +291,20 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
       } else if (parsed.conciseSummary && !next.locationDetail.trim()) {
         next.locationDetail = parsed.conciseSummary.slice(0, BLUEPRINT_LIMITS.locationDetailMax);
       }
+      if (parsed.incidentDate && BLUEPRINT_PATTERNS.date.test(parsed.incidentDate)) {
+        next.incidentDate = parsed.incidentDate;
+      }
       if (parsed.incidentTime && BLUEPRINT_PATTERNS.time.test(parsed.incidentTime)) {
         next.incidentTime = parsed.incidentTime;
+      }
+      if (parsed.emsRefCode) {
+        next.emsRefCode = parsed.emsRefCode.slice(0, BLUEPRINT_LIMITS.refCodeMax);
+      }
+      if (parsed.policeCaseNo) {
+        next.policeCaseNo = parsed.policeCaseNo.slice(0, BLUEPRINT_LIMITS.refCodeMax);
+      }
+      if (parsed.hospitalHn) {
+        next.hospitalHn = parsed.hospitalHn.slice(0, BLUEPRINT_LIMITS.refCodeMax);
       }
       if (parsed.roadType) next.roadType = parsed.roadType;
       if (parsed.roadGeometry) next.roadGeometry = parsed.roadGeometry;

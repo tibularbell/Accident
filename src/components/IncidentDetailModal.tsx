@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Edit3, Lock, MapPin, ShieldCheck, Trash2, Users, X } from 'lucide-react';
+import { Edit3, GitMerge, Lock, MapPin, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { loadVictimPII } from '../services/accidentService';
+import { findPotentialDuplicates } from '../services/duplicateDetection';
 import {
   type AccidentIncident,
   ALCOHOL_LABELS,
@@ -34,6 +35,7 @@ interface IncidentDetailModalProps {
   onEdit: (incident: AccidentIncident, pii: VictimPII | null) => void;
   onDelete: (incident: AccidentIncident) => void;
   onSelectIncident?: (incident: AccidentIncident) => void;
+  onOpenMerge?: (items: AccidentIncident[]) => void;
 }
 
 export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
@@ -45,6 +47,7 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
   onEdit,
   onDelete,
   onSelectIncident,
+  onOpenMerge,
 }) => {
   const [pii, setPii] = useState<VictimPII | null>(null);
   const [piiLoading, setPiiLoading] = useState(false);
@@ -53,6 +56,24 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
     if (!incident?.crashGroupId) return [];
     return allIncidents.filter(
       (item) => item.crashGroupId === incident.crashGroupId && item.id !== incident.id
+    );
+  }, [incident, allIncidents]);
+
+  const potentialDups = useMemo(() => {
+    if (!incident || allIncidents.length < 2) return [];
+    return findPotentialDuplicates(
+      {
+        incidentDate: incident.incidentDate,
+        incidentTime: incident.incidentTime,
+        lat: incident.lat,
+        lng: incident.lng,
+        victimAge: incident.victimAge,
+        province: incident.province,
+        district: incident.district,
+        vehicleType: incident.vehicleType,
+      },
+      allIncidents,
+      incident.id
     );
   }, [incident, allIncidents]);
 
@@ -390,7 +411,17 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
             บันทึกโดยหน่วยงาน: {incident.reporterAgency}
             {isTerminal && currentUser.role !== 'admin' && ' · เคสเสียชีวิตล็อกการแก้ไขเฉพาะ Admin'}
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenMerge && potentialDups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenMerge([incident, ...potentialDups.slice(0, 2).map((d) => d.incident)])}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                <span>เทียบเคสซ้ำ ({potentialDups.length})</span>
+              </button>
+            )}
             {currentUser.role === 'admin' && (
               <button
                 type="button"
